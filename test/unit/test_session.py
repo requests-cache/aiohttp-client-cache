@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
-from aiohttp import ClientResponse, web
+from aiohttp import ClientResponse, CookieJar, web
 from yarl import URL
 
 from aiohttp_client_cache.backends import CacheBackend
@@ -159,9 +159,90 @@ async def test_session__cookies(mock_request):
     async with CachedSession(cache=cache) as session:
         session.cookie_jar.clear()
         await session.get('http://test.url')
-        cookies = session.cookie_jar.filter_cookies('https://test.com')
+        cookies = session.cookie_jar.filter_cookies(URL('https://test.com'))
 
     assert cookies['test_cookie'].value == 'value'
+
+
+@pytest.mark.parametrize(
+    'cache_kwargs, expected_cookies',
+    [
+        ({}, {'sid': 'old', 'redirect_cookie': 'value'}),
+        ({'restore_cookies': False}, {'sid': 'new'}),
+    ],
+    ids=['default', 'disabled'],
+)
+async def test_session__cookie_restoration(aiohttp_server, cache_kwargs, expected_cookies):
+    async def redirect(request):
+        response = web.HTTPFound('/content')
+        response.set_cookie('redirect_cookie', 'value')
+        raise response
+
+    async def content(request):
+        response = web.Response()
+        response.set_cookie('sid', 'old')
+        return response
+
+    app = web.Application()
+    app.router.add_get('/redirect', redirect)
+    app.router.add_get('/content', content)
+    url = (await aiohttp_server(app)).make_url('/redirect')
+
+    cache = CacheBackend(**cache_kwargs)
+    async with CachedSession(cache=cache, cookie_jar=CookieJar(unsafe=True)) as session:
+        response = await session.get(url)
+        assert response.from_cache is False
+        cookies = session.cookie_jar.filter_cookies(url)
+        assert {name: cookie.value for name, cookie in cookies.items()} == {
+            'sid': 'old',
+            'redirect_cookie': 'value',
+        }
+
+        session.cookie_jar.clear()
+        session.cookie_jar.update_cookies({'sid': 'new'}, url)
+        response = await session.get(url)
+        assert response.from_cache is True
+        assert len(response.history) == 1
+        cookies = session.cookie_jar.filter_cookies(url)
+        assert {name: cookie.value for name, cookie in cookies.items()} == expected_cookies
+
+
+@pytest.mark.parametrize(
+    'refresh_status, refresh_cookie, expected_sid',
+    [(200, 'fresh', 'fresh'), (304, None, 'new'), (304, 'fresh', 'fresh')],
+    ids=['modified', 'not-modified', 'not-modified-with-cookie'],
+)
+async def test_session__refresh_without_cookie_restoration(
+    aiohttp_server, refresh_status, refresh_cookie, expected_sid
+):
+    request_etags = []
+
+    async def content(request):
+        request_etags.append(request.headers.get('If-None-Match'))
+        if request_etags[-1] == '"v1"':
+            response = web.Response(status=refresh_status)
+            if refresh_cookie is not None:
+                response.set_cookie('sid', refresh_cookie)
+        else:
+            response = web.Response(headers={'ETag': '"v1"'})
+            response.set_cookie('sid', 'old')
+        return response
+
+    app = web.Application()
+    app.router.add_get('/', content)
+    url = (await aiohttp_server(app)).make_url('/')
+
+    cache = CacheBackend(restore_cookies=False)
+    async with CachedSession(cache=cache, cookie_jar=CookieJar(unsafe=True)) as session:
+        response = await session.get(url)
+        assert response.from_cache is False
+        assert session.cookie_jar.filter_cookies(url)['sid'].value == 'old'
+
+        session.cookie_jar.update_cookies({'sid': 'new'}, url)
+        response = await session.get(url, refresh=True)
+        assert request_etags == [None, '"v1"']
+        assert response.from_cache is (refresh_status == 304)
+        assert session.cookie_jar.filter_cookies(url)['sid'].value == expected_sid
 
 
 @patch.object(ClientSession, '_request', return_value=FakeCachedResponse)
@@ -193,7 +274,7 @@ async def test_session__empty_cookies(mock_request):
     async with CachedSession(cache=cache) as session:
         session.cookie_jar.clear()
         await session.get('http://test.url')
-        assert not session.cookie_jar.filter_cookies('https://test.com')
+        assert not session.cookie_jar.filter_cookies(URL('https://test.com'))
 
 
 @patch.object(ClientSession, '_request', return_value=FakeCachedResponse)

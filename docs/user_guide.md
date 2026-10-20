@@ -314,13 +314,28 @@ responses (on read). Example:
 
 ```python
 >>> from sys import getsizeof
->>> from aiohttp_client_cache import CachedSession, SQLiteCache
+>>> from aiohttp_client_cache import SQLiteBackend
 >>>
 >>> async def filter_by_size(response):
 >>>     """Don't cache responses with a body over 1 MB"""
 >>>     return getsizeof(response._body) <= 1024 * 1024
 >>>
->>> cache = SQLiteCache(filter_fn=filter_by_size)
+>>> cache = SQLiteBackend(filter_fn=filter_by_size)
+```
+
+### Cookies
+
+By default, cookies from a cached response (and any redirects in its history) are copied into the
+session's cookie jar on a cache hit, as if the request had been sent. To keep cached responses from
+modifying the active session's cookies, use `restore_cookies=False`:
+
+```python
+from aiohttp_client_cache import CachedSession, SQLiteBackend
+
+cache = SQLiteBackend(restore_cookies=False)
+
+async with CachedSession(cache=cache) as session:
+    ...
 ```
 
 ### Library Compatibility
