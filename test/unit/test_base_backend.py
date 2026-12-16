@@ -18,6 +18,7 @@ def make_mock_cached_response(**kwargs):
         'status': 200,
         'is_expired': False,
         '_released': True,
+        'history': (),
     }
     response_kwargs.update(kwargs)
     return MagicMock(spec=CachedResponse, **response_kwargs)
@@ -108,13 +109,79 @@ async def test_get_response__quiet_serde_error(mock_read):
 async def test_save_response():
     cache = CacheBackend()
     mock_response = make_mock_cached_response()
-    mock_response.history = [MagicMock(method='GET', url='test')]
-    redirect_key = cache.create_key('GET', 'test')
+    mock_response.history = [MagicMock(method='GET', url=f'{TEST_URL}/redirect', headers={})]
+    redirect_key = cache.create_key('GET', f'{TEST_URL}/redirect')
 
     await cache.save_response(mock_response, 'key')
     cached_response = await cache.responses.read('key')
     assert cached_response and isinstance(cached_response, CachedResponse)
     assert await cache.redirects.read(redirect_key) == 'key'
+
+
+OTHER_URL = 'https://other.com'
+
+
+@pytest.mark.parametrize(
+    'hop_urls, hop_headers, cache_control, expected_safe_hops',
+    [
+        # Same-origin redirect: aliased to the original key
+        ([f'{TEST_URL}/a'], {}, False, [True]),
+        # Explicit default port is the same origin
+        ([f'{TEST_URL}:443/a'], {}, False, [True]),
+        # Different origin (host, scheme, or port)
+        ([f'{OTHER_URL}/a'], {}, False, [False]),
+        (['http://test.com/a'], {}, False, [False]),
+        ([f'{TEST_URL}:8443/a'], {}, False, [False]),
+        # A no-store redirect is only unsafe if Cache-Control is respected
+        ([f'{TEST_URL}/a'], {'Cache-Control': 'no-store'}, False, [True]),
+        ([f'{TEST_URL}/a'], {'Cache-Control': 'no-store'}, True, [False]),
+        # A/x -> B -> A/y: the other-origin hop chose where A/x led
+        ([f'{TEST_URL}/x', f'{OTHER_URL}/b'], {}, False, [False, False]),
+        # B/x -> A/a -> A/y: hops after the other-origin hop are still safe
+        ([f'{OTHER_URL}/x', f'{TEST_URL}/a'], {}, False, [False, True]),
+    ],
+)
+async def test_save_response__redirect_hops(
+    hop_urls, hop_headers, cache_control, expected_safe_hops
+):
+    """A redirect hop should only be aliased to the final response if it and all later hops are
+    same-origin with the final response, and not no-store (when respecting Cache-Control).
+    Otherwise, the final response should be stored under its own URL instead of the original key.
+    """
+    cache = CacheBackend(cache_control=cache_control)
+    mock_response = make_mock_cached_response(url=f'{TEST_URL}/final')
+    mock_response.history = [
+        MagicMock(method='GET', url=url, headers=hop_headers) for url in hop_urls
+    ]
+    original_key = cache.create_key('GET', hop_urls[0])
+    final_key = cache.create_key('GET', f'{TEST_URL}/final')
+
+    await cache.save_response(mock_response, original_key)
+
+    expected_key = original_key if expected_safe_hops[0] else final_key
+    assert await cache.responses.read(expected_key) is not None
+    assert await cache.responses.size() == 1
+    for url, is_safe in zip(hop_urls, expected_safe_hops, strict=True):
+        alias = await cache.redirects.read(cache.create_key('GET', url))
+        assert alias == (expected_key if is_safe else None)
+
+
+async def test_save_response__removes_unsafe_redirect_entries():
+    """If a URL that previously redirected safely now redirects to another origin, its previous
+    cache entry and alias should be removed
+    """
+    cache = CacheBackend()
+    original_key = cache.create_key('GET', f'{TEST_URL}/a')
+    await cache.responses.write(original_key, make_mock_cached_response())
+    await cache.redirects.write(original_key, 'some-other-key')
+
+    mock_response = make_mock_cached_response(url=f'{OTHER_URL}/final')
+    mock_response.history = [MagicMock(method='GET', url=f'{TEST_URL}/a', headers={})]
+    await cache.save_response(mock_response, original_key)
+
+    assert await cache.get_response(original_key) is None
+    assert await cache.redirects.read(original_key) is None
+    assert await cache.get_response(cache.create_key('GET', f'{OTHER_URL}/final')) is not None
 
 
 async def test_save_response__manual_save():

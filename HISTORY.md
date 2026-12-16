@@ -1,5 +1,9 @@
 # History
 
+## 0.15.1 (2026-12-16)
+
+- Fixed cache poisoning via cross-origin redirects ([GHSA-p73v-4jvq-9fvg](https://github.com/requests-cache/aiohttp-client-cache/security/advisories/GHSA-p73v-4jvq-9fvg)). A redirected request's response is now only cached under the original URL if every redirect hop is same-origin with the final response, and (with `cache_control=True`) none of them are `no-store`. Otherwise, it's cached only under its own URL.
+
 ## 0.15.0 (2026-10-07)
 
 - Dropped Python 3.9 and 3.10 support due to the EOL.
