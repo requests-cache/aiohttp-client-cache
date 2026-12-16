@@ -283,3 +283,62 @@ async def test_session__base_url_in_cache_key(aiohttp_server):
         await session.delete_url('/x')
         assert not await cache.has_url(base_urls[0] / 'x')
         assert await cache.has_url(base_urls[1] / 'x')
+
+
+@pytest.mark.parametrize('cache_control', [True, False])
+async def test_session__cross_origin_redirect(aiohttp_server, cache_control):
+    """A redirect to another origin should not cache that origin's response for the original URL,
+    so the original URL is requested again once it stops redirecting
+    """
+    a_redirects = True
+
+    async def handle_a(request):
+        if a_redirects:
+            raise web.HTTPFound(b_url, headers={'Cache-Control': 'no-store'})
+        return web.Response(text='A-real-content', headers={'Cache-Control': 'no-store'})
+
+    async def handle_b(request):
+        return web.Response(
+            text='B-attacker-content', headers={'Cache-Control': 'public, max-age=31536000'}
+        )
+
+    app_a, app_b = web.Application(), web.Application()
+    app_a.router.add_get('/direct', handle_a)
+    app_b.router.add_get('/content', handle_b)
+    a_url = (await aiohttp_server(app_a)).make_url('/direct')
+    b_url = (await aiohttp_server(app_b)).make_url('/content')
+
+    async with CachedSession(cache=CacheBackend(cache_control=cache_control)) as session:
+        response = await session.get(a_url)
+        assert await response.text() == 'B-attacker-content'
+        assert not await session.cache.has_url(a_url)
+
+        # The final response is still cached under its own URL
+        response = await session.get(b_url)
+        assert response.from_cache is True
+
+        a_redirects = False
+        response = await session.get(a_url)
+        assert await response.text() == 'A-real-content'
+        assert response.from_cache is False
+
+
+async def test_session__same_origin_redirect(aiohttp_server):
+    """A same-origin redirect should still be cached for the original URL"""
+
+    async def handle_redirect(request):
+        raise web.HTTPFound('/content')
+
+    async def handle_content(request):
+        return web.Response(text='content')
+
+    app = web.Application()
+    app.router.add_get('/redirect', handle_redirect)
+    app.router.add_get('/content', handle_content)
+    url = (await aiohttp_server(app)).make_url('/redirect')
+
+    async with CachedSession(cache=CacheBackend()) as session:
+        await session.get(url)
+        response = await session.get(url)
+        assert await response.text() == 'content'
+        assert response.from_cache is True
