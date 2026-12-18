@@ -156,6 +156,15 @@ Release steps:
 - Push a new tag, e.g.: `git tag v0.1.0 && git push origin v0.1.0`
 - This will trigger a deployment. Verify that this completes successfully and that the new version can be installed from pypi with `pip install`
 - A [readthedocs build](https://readthedocs.org/projects/aiohttp-client-cache/builds/) will be triggered by the new tag. Verify that this completes successfully.
+- Manually create a [GitHub Release](https://github.com/requests-cache/aiohttp-client-cache/releases) for the existing tag. The tag-triggered deployment publishes to PyPI, and GitHub Releases require a separate step. For example, use the [GitHub CLI](https://cli.github.com/manual/gh_release_create), replacing `v0.1.0` with the new tag throughout.
+  ```bash
+  gh release create v0.1.0 \
+    --repo requests-cache/aiohttp-client-cache \
+    --verify-tag \
+    --title v0.1.0 \
+    --notes "See [Changelog](https://github.com/requests-cache/aiohttp-client-cache/blob/v0.1.0/HISTORY.md) for release details."
+  ```
+  `--verify-tag` requires the tag to already exist in the specified repository. Creating the GitHub Release for that tag will not trigger another PyPI deployment.
 
 Downstream builds:
 
