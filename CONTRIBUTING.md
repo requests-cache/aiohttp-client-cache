@@ -131,6 +131,7 @@ Here are some general guidelines for submitting a pull request:
 - Otherwise, please submit an issue describing the proposed change prior to submitting a PR.
 - Add unit test coverage for your changes
 - If your changes add or modify user-facing behavior, add documentation describing those changes
+- For noteworthy user-facing changes, add a brief entry under the `Not released` section in `HISTORY.md`.
 - Submit the PR to be merged into the `main` branch.
 
 ## Notes for Maintainers
