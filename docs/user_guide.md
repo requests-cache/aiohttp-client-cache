@@ -337,8 +337,9 @@ responses (on read). Example:
 ### Cookies
 
 By default, on cache hits that use a stored response without contacting the server, cookies from
-that response (and any redirects in its history) are copied into the session's cookie jar. During
-HTTP revalidation, including HTTP 304 responses, aiohttp handles cookies from the server directly.
+its redirect history are copied into the session's cookie jar in chronological order, followed by
+cookies from the final response. During HTTP revalidation, including HTTP 304 responses, aiohttp
+handles cookies from the server directly.
 To keep cached responses from modifying the active session's cookies, use `restore_cookies=False`:
 
 ```python
