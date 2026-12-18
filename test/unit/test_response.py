@@ -157,6 +157,22 @@ async def test_json(aiohttp_client):
     assert await response.json() == {'key': 'value'}
 
 
+async def test_json__custom_loader_error(aiohttp_client):
+    response = await fetch_test_response(aiohttp_client, '/json')
+    loads = mock.Mock(side_effect=ValueError('custom decoder failed'))
+    with pytest.raises(ValueError, match='custom decoder failed'):
+        await response.json(loads=loads)
+    loads.assert_called_once_with('{"key": "value"}')
+
+
+@pytest.mark.parametrize('url', ['/empty_content', '/null_content'])
+async def test_json__empty_content_custom_loader(aiohttp_client, url):
+    response = await fetch_test_response(aiohttp_client, url)
+    loads = mock.Mock(side_effect=AssertionError('empty bodies should not be decoded'))
+    assert await response.json(loads=loads) is None
+    loads.assert_not_called()
+
+
 async def test_json__empty_content(aiohttp_client):
     response = await fetch_test_response(aiohttp_client, '/empty_content')
     assert await response.json() is None

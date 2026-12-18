@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from decimal import Decimal
+from functools import partial
 from http.cookies import SimpleCookie
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -8,11 +11,38 @@ import pytest
 from aiohttp import ClientResponse, CookieJar, web
 from yarl import URL
 
-from aiohttp_client_cache.backends import CacheBackend
+from aiohttp_client_cache.backends import CacheBackend, SQLiteBackend
 from aiohttp_client_cache.response import CachedResponse
 from aiohttp_client_cache.session import CachedSession, CacheMixin, ClientSession
 
 pytestmark = [pytest.mark.asyncio]
+
+
+@pytest.mark.parametrize('persistent', [False, True])
+async def test_session_json_custom_loader(aiohttp_server, tmp_path, persistent):
+    requests = 0
+
+    async def handler(request):
+        nonlocal requests
+        requests += 1
+        return web.Response(text='{"value": 1.234567890123456789}', content_type='application/json')
+
+    app = web.Application()
+    app.router.add_get('/', handler)
+    url = (await aiohttp_server(app)).make_url('/')
+    cache = (
+        SQLiteBackend(cache_name=str(tmp_path / 'responses'), autoclose=True)
+        if persistent
+        else CacheBackend(autoclose=True)
+    )
+    loads = partial(json.loads, parse_float=Decimal)
+    async with CachedSession(cache=cache) as session:
+        for from_cache in (False, True):
+            response = await session.get(url)
+            assert response.from_cache is from_cache
+            assert await response.json(loads=loads) == {'value': Decimal('1.234567890123456789')}
+        assert requests == 1
+
 
 aiohttp_314 = tuple(int(x) for x in aiohttp.__version__.split('.')[:2]) >= (3, 14)
 extra_args = {'stream_writer': MagicMock()} if aiohttp_314 else {}

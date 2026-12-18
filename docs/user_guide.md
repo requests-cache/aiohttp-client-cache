@@ -50,6 +50,17 @@ below for config details):
 >>> await session.head('http://httpbin.org/get')
 ```
 
+`response.json(loads=...)` uses your custom JSON decoder for both network responses and cache hits.
+For example, to preserve decimal values:
+
+```python
+import json
+from decimal import Decimal
+from functools import partial
+
+data = await response.json(loads=partial(json.loads, parse_float=Decimal))
+```
+
 Caching can be temporarily disabled with {py:meth}`.CachedSession.disabled`:
 
 ```python

@@ -17,7 +17,7 @@ from aiohttp import ClientResponse, ClientResponseError, hdrs, multipart
 from aiohttp.client_reqrep import ContentDisposition, MappingProxyType, RequestInfo
 from aiohttp.helpers import HeadersMixin
 from aiohttp.streams import StreamReader
-from aiohttp.typedefs import RawHeaders, StrOrURL
+from aiohttp.typedefs import JSONDecoder, RawHeaders, StrOrURL
 from multidict import CIMultiDict, CIMultiDictProxy, MultiDict, MultiDictProxy
 from yarl import URL
 
@@ -216,12 +216,14 @@ class CachedResponse(HeadersMixin):
     def get_encoding(self):
         return self.encoding
 
-    async def json(self, encoding: str | None = None, **kwargs) -> dict[str, Any] | None:
+    async def json(
+        self, encoding: str | None = None, *, loads: JSONDecoder = json.loads, **kwargs
+    ) -> dict[str, Any] | None:
         """Read and decode JSON response"""
         stripped = self._body.strip()
         if not stripped:
             return None
-        return json.loads(stripped.decode(encoding or self.encoding))
+        return loads(stripped.decode(encoding or self.encoding))
 
     def raise_for_status(self):
         if self.status >= 400:
