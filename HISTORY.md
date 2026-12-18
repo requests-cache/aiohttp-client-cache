@@ -1,6 +1,15 @@
 # History
 
-## Not released
+<!--
+Keep the `## Not released` heading in an HTML comment while it has no entries.
+Remove the comment markers when adding the first eligible entry. When cutting
+a release, rename the populated heading to the version and date and insert a
+new commented-out `## Not released` heading above it.
+-->
+
+<!-- ## Not released -->
+
+## 0.15.2 (2026-12-18)
 
 - Added `restore_cookies=False` to cache backends to prevent cached responses and redirects from updating the session's cookie jar. Cookies from fresh HTTP responses are still accepted.
 - Fixed `CachedResponse.json()` to honor custom JSON decoders and match aiohttp's return type hint.
