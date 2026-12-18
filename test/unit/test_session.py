@@ -205,8 +205,14 @@ async def test_session__cookies(mock_request):
 @pytest.mark.parametrize('refresh', [False, True], ids=['cache-hit', 'no-validator'])
 async def test_session__cookie_restoration(aiohttp_server, cache_kwargs, expected_cookies, refresh):
     async def redirect(request):
+        response = web.HTTPFound('/intermediate')
+        response.set_cookie('redirect_cookie', 'first')
+        raise response
+
+    async def intermediate(request):
         response = web.HTTPFound('/content')
         response.set_cookie('redirect_cookie', 'value')
+        response.set_cookie('sid', 'redirect')
         raise response
 
     async def content(request):
@@ -216,6 +222,7 @@ async def test_session__cookie_restoration(aiohttp_server, cache_kwargs, expecte
 
     app = web.Application()
     app.router.add_get('/redirect', redirect)
+    app.router.add_get('/intermediate', intermediate)
     app.router.add_get('/content', content)
     url = (await aiohttp_server(app)).make_url('/redirect')
 
@@ -233,7 +240,7 @@ async def test_session__cookie_restoration(aiohttp_server, cache_kwargs, expecte
         session.cookie_jar.update_cookies({'sid': 'new'}, url)
         response = await session.get(url, refresh=refresh)
         assert response.from_cache is True
-        assert len(response.history) == 1
+        assert len(response.history) == 2
         cookies = session.cookie_jar.filter_cookies(url)
         assert {name: cookie.value for name, cookie in cookies.items()} == expected_cookies
 
