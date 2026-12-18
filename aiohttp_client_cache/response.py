@@ -46,7 +46,7 @@ CACHED_RESPONSE_DEFAULTS = {
     'is_expired': False,
 }
 
-JsonResponse = dict[str, Any] | None
+JsonResponse = Any
 DictItems = list[tuple[str, str]]
 LinkItems = list[tuple[str, DictItems]]
 LinkMultiDict = MultiDictProxy[MultiDictProxy[str | URL]]
@@ -218,7 +218,7 @@ class CachedResponse(HeadersMixin):
 
     async def json(
         self, encoding: str | None = None, *, loads: JSONDecoder = json.loads, **kwargs
-    ) -> dict[str, Any] | None:
+    ) -> Any:
         """Read and decode JSON response"""
         stripped = self._body.strip()
         if not stripped:
