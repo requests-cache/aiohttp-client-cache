@@ -3,6 +3,7 @@
 ## Not released
 
 - Added `restore_cookies=False` to cache backends to prevent cached responses and redirects from updating the session's cookie jar. Cookies from fresh HTTP responses are still accepted.
+- Fixed `CachedResponse.json()` to honor custom JSON decoders and match aiohttp's return type hint.
 
 ## 0.15.1 (2026-12-16)
 
