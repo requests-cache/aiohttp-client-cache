@@ -202,7 +202,8 @@ async def test_session__cookies(mock_request):
     ],
     ids=['default', 'disabled'],
 )
-async def test_session__cookie_restoration(aiohttp_server, cache_kwargs, expected_cookies):
+@pytest.mark.parametrize('refresh', [False, True], ids=['cache-hit', 'no-validator'])
+async def test_session__cookie_restoration(aiohttp_server, cache_kwargs, expected_cookies, refresh):
     async def redirect(request):
         response = web.HTTPFound('/content')
         response.set_cookie('redirect_cookie', 'value')
@@ -230,7 +231,7 @@ async def test_session__cookie_restoration(aiohttp_server, cache_kwargs, expecte
 
         session.cookie_jar.clear()
         session.cookie_jar.update_cookies({'sid': 'new'}, url)
-        response = await session.get(url)
+        response = await session.get(url, refresh=refresh)
         assert response.from_cache is True
         assert len(response.history) == 1
         cookies = session.cookie_jar.filter_cookies(url)
@@ -242,19 +243,24 @@ async def test_session__cookie_restoration(aiohttp_server, cache_kwargs, expecte
     [(200, 'fresh', 'fresh'), (304, None, 'new'), (304, 'fresh', 'fresh')],
     ids=['modified', 'not-modified', 'not-modified-with-cookie'],
 )
-async def test_session__refresh_without_cookie_restoration(
-    aiohttp_server, refresh_status, refresh_cookie, expected_sid
+@pytest.mark.parametrize(
+    'cache_kwargs', [{}, {'restore_cookies': False}], ids=['default', 'disabled']
+)
+async def test_session__refresh_cookies(
+    aiohttp_server, refresh_status, refresh_cookie, expected_sid, cache_kwargs
 ):
     request_etags = []
 
     async def content(request):
         request_etags.append(request.headers.get('If-None-Match'))
         if request_etags[-1] == '"v1"':
-            response = web.Response(status=refresh_status)
+            response = web.Response(
+                status=refresh_status, text='updated content' if refresh_status == 200 else None
+            )
             if refresh_cookie is not None:
                 response.set_cookie('sid', refresh_cookie)
         else:
-            response = web.Response(headers={'ETag': '"v1"'})
+            response = web.Response(headers={'ETag': '"v1"'}, text='original content')
             response.set_cookie('sid', 'old')
         return response
 
@@ -262,7 +268,7 @@ async def test_session__refresh_without_cookie_restoration(
     app.router.add_get('/', content)
     url = (await aiohttp_server(app)).make_url('/')
 
-    cache = CacheBackend(restore_cookies=False)
+    cache = CacheBackend(**cache_kwargs)
     async with CachedSession(cache=cache, cookie_jar=CookieJar(unsafe=True)) as session:
         response = await session.get(url)
         assert response.from_cache is False
@@ -272,6 +278,9 @@ async def test_session__refresh_without_cookie_restoration(
         response = await session.get(url, refresh=True)
         assert request_etags == [None, '"v1"']
         assert response.from_cache is (refresh_status == 304)
+        assert await response.text() == (
+            'original content' if refresh_status == 304 else 'updated content'
+        )
         assert session.cookie_jar.filter_cookies(url)['sid'].value == expected_sid
 
 

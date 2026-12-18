@@ -336,9 +336,10 @@ responses (on read). Example:
 
 ### Cookies
 
-By default, cookies from a cached response (and any redirects in its history) are copied into the
-session's cookie jar on a cache hit, as if the request had been sent. To keep cached responses from
-modifying the active session's cookies, use `restore_cookies=False`:
+By default, on cache hits that use a stored response without contacting the server, cookies from
+that response (and any redirects in its history) are copied into the session's cookie jar. During
+HTTP revalidation, including HTTP 304 responses, aiohttp handles cookies from the server directly.
+To keep cached responses from modifying the active session's cookies, use `restore_cookies=False`:
 
 ```python
 from aiohttp_client_cache import CachedSession, SQLiteBackend

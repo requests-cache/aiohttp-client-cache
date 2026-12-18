@@ -103,9 +103,7 @@ class CacheMixin(MIXIN_BASE):
                 )
                 if not from_cache:
                     return set_response_defaults(new_response)
-                else:
-                    self._restore_cookies(new_response)
-                    return cast(CachedResponse, new_response)
+                return cast(CachedResponse, new_response)
 
             # Restore any cached cookies to the session
             if response:
@@ -152,6 +150,7 @@ class CacheMixin(MIXIN_BASE):
             refreshed_response = await super()._request(method, str_or_url, **kwargs)
 
             if refreshed_response.status == 304:
+                # aiohttp has already updated the cookie jar from the HTTP response.
                 logger.debug('Cached response not modified; returning cached response')
                 return True, cached_response
             else:
@@ -169,6 +168,7 @@ class CacheMixin(MIXIN_BASE):
                 'Conditional requests not supported, no ETag or Last-Modified headers present; '
                 'returning cached response'
             )
+            self._restore_cookies(cached_response)
             return True, cached_response
 
     async def delete_url(self, url: StrOrURL, method: str = 'GET', **kwargs: Any):
