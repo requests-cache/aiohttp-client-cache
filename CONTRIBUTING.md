@@ -146,7 +146,12 @@ Here are some general guidelines for submitting a pull request:
 
 Release steps:
 
-- Update the version in both `pyproject.toml` and `aiohttp_client_cache/__init__.py`
+- Update the package version. Example:
+  ```bash
+  uv version --bump patch
+  git add pyproject.toml uv.lock
+  version=$(uv version --short) && git commit -m "chore(release): bump version to $version"
+  ```
 - Make sure the release notes in `HISTORY.md` are up to date
 - Push a new tag, e.g.: `git tag v0.1.0 && git push origin v0.1.0`
 - This will trigger a deployment. Verify that this completes successfully and that the new version can be installed from pypi with `pip install`
