@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
@@ -157,6 +158,13 @@ async def test_json(aiohttp_client):
     assert await response.json() == {'key': 'value'}
 
 
+async def test_json__custom_loader(aiohttp_client):
+    response = await fetch_test_response(aiohttp_client, '/json')
+    loads = mock.Mock(return_value=mock.sentinel.decoded)
+    assert await response.json(loads=loads) is mock.sentinel.decoded
+    loads.assert_called_once_with('{"key": "value"}')
+
+
 async def test_json__custom_loader_error(aiohttp_client):
     response = await fetch_test_response(aiohttp_client, '/json')
     loads = mock.Mock(side_effect=ValueError('custom decoder failed'))
@@ -171,6 +179,19 @@ async def test_json__empty_content_custom_loader(aiohttp_client, url):
     loads = mock.Mock(side_effect=AssertionError('empty bodies should not be decoded'))
     assert await response.json(loads=loads) is None
     loads.assert_not_called()
+
+
+@pytest.mark.parametrize('value', [['value'], 'value', 1, 1.5, True, None])
+async def test_json__non_object(value):
+    response = CachedResponse(
+        method='GET',
+        reason='OK',
+        status=200,
+        url='https://example.com',
+        version='1.1',
+        body=json.dumps(value).encode(),
+    )
+    assert await response.json() == value
 
 
 async def test_json__empty_content(aiohttp_client):
