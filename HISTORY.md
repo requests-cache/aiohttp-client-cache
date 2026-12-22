@@ -7,7 +7,9 @@ a release, rename the populated heading to the version and date and insert a
 new commented-out `## Not released` heading above it.
 -->
 
-<!-- ## Not released -->
+## Not released
+
+- Fixed responses with an invalid `Expires` header, such as `Expires: 0`, being cached indefinitely with `cache_control=True`. They are now treated as already expired.
 
 ## 0.15.2 (2026-12-18)
 

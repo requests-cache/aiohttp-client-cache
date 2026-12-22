@@ -44,6 +44,28 @@ async def test_session_json_custom_loader(aiohttp_server, tmp_path, persistent):
         assert requests == 1
 
 
+@pytest.mark.parametrize(
+    'expires, expire_after, from_cache',
+    [
+        ('0', None, False),
+        ('-1', None, False),
+        ('0', 60, True),
+        ('Fri, 01 Jan 2100 00:00:00 GMT', None, True),
+    ],
+)
+async def test_session__expires_header(aiohttp_server, expires, expire_after, from_cache):
+    async def handler(request):
+        return web.Response(headers={'Expires': expires})
+
+    app = web.Application()
+    app.router.add_get('/', handler)
+    url = (await aiohttp_server(app)).make_url('/')
+    cache = CacheBackend(cache_control=True, expire_after=expire_after)
+    async with CachedSession(cache=cache) as session:
+        assert (await session.get(url)).from_cache is False
+        assert (await session.get(url)).from_cache is from_cache
+
+
 aiohttp_314 = tuple(int(x) for x in aiohttp.__version__.split('.')[:2]) >= (3, 14)
 extra_args = {'stream_writer': MagicMock()} if aiohttp_314 else {}
 FakeCachedResponse = CachedResponse(method='GET', reason='OK', status=200, url='url', version='1.1')

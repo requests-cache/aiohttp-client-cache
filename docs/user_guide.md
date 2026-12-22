@@ -220,7 +220,7 @@ and other cache headers in both requests and responses. To enable this behavior,
 
 - `Cache-Control: max-age`: Used as the expiration time in seconds
 - `Cache-Control: no-store` Skips writing response data to the cache
-- `Expires`: Used as an absolute expiration time
+- `Expires`: Used as an absolute expiration time. An invalid date, such as `0`, means already expired.
 
 **Notes:**
 

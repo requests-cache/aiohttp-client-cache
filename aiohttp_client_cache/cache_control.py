@@ -135,6 +135,9 @@ class CacheActions:
             return
 
         directives = get_cache_directives(response.headers)
+        # An invalid date, especially "0", means the response has already expired (RFC 9111, 5.3)
+        if 'expires' in directives and parse_http_date(directives['expires']) is None:
+            directives['expires'] = datetime.min
         do_not_cache = directives.get('max-age') == DO_NOT_CACHE
         self.expire_after = coalesce(
             self.expires, directives.get('max-age'), directives.get('expires')
