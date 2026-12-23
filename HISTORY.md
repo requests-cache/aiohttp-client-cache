@@ -7,7 +7,9 @@ a release, rename the populated heading to the version and date and insert a
 new commented-out `## Not released` heading above it.
 -->
 
-<!-- ## Not released -->
+## Not released
+
+- Fixed per-request `auth=` and `cookies=` not being part of the cache key with `include_headers=True`, so requests differing only in credentials or cookies no longer share a cache entry. `ignored_params` entries `Authorization`/`Cookie` exclude them again.
 
 ## 0.15.2 (2026-12-18)
 

@@ -10,7 +10,7 @@ from decimal import Decimal
 from json import dumps
 
 import pytest
-from aiohttp import web
+from aiohttp import BasicAuth, web
 from multidict import MultiDict
 
 from aiohttp_client_cache.backends import CacheBackend
@@ -237,3 +237,92 @@ async def test_data_bodies_sent_differently_cache_separately(aiohttp_server, dat
         response_2 = await session.post(server.make_url('/'), data=data_2)
         assert not response_2.from_cache
         assert await response_1.text() != await response_2.text()
+
+
+@pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
+def test_auth_in_cache_key_with_include_headers():
+    """Requests differing only in per-request auth should cache separately"""
+    url = 'https://example.com'
+    key_1 = create_key('GET', url, include_headers=True, auth=BasicAuth('user', 'pass-1'))
+    key_2 = create_key('GET', url, include_headers=True, auth=BasicAuth('user', 'pass-2'))
+    assert key_1 != key_2
+    assert key_1 == create_key('GET', url, include_headers=True, auth=BasicAuth('user', 'pass-1'))
+    assert key_1 != create_key('GET', url, include_headers=True)
+
+
+def test_cookies_in_cache_key_with_include_headers():
+    """Requests differing only in per-request cookies should cache separately,
+    regardless of cookie order or mapping vs. pairs form.
+    """
+    url = 'https://example.com'
+    key_1 = create_key('GET', url, include_headers=True, cookies={'session': '1', 'theme': 'dark'})
+    key_2 = create_key('GET', url, include_headers=True, cookies={'session': '2', 'theme': 'dark'})
+    assert key_1 != key_2
+    assert key_1 == create_key(
+        'GET', url, include_headers=True, cookies={'theme': 'dark', 'session': '1'}
+    )
+    assert key_1 == create_key(
+        'GET', url, include_headers=True, cookies=[('theme', 'dark'), ('session', '1')]
+    )
+    assert key_1 != create_key('GET', url, include_headers=True)
+
+
+@pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
+def test_auth_and_cookies_not_in_cache_key_without_include_headers():
+    """With include_headers=False, keys are unchanged by auth/cookies"""
+    url = 'https://example.com'
+    assert create_key('GET', url, auth=BasicAuth('user', 'pass')) == create_key('GET', url)
+    assert create_key('GET', url, cookies={'session': '1'}) == create_key('GET', url)
+
+
+@pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
+@pytest.mark.parametrize('ignored_params', [['Authorization'], ['Cookie']])
+def test_auth_and_cookies_respect_ignored_params(ignored_params):
+    url = 'https://example.com'
+    if ignored_params == ['Authorization']:
+        kwargs_1 = {'auth': BasicAuth('user', 'pass-1')}
+        kwargs_2 = {'auth': BasicAuth('user', 'pass-2')}
+    else:
+        kwargs_1 = {'cookies': {'session': '1'}}
+        kwargs_2 = {'cookies': {'session': '2'}}
+    assert create_key(
+        'GET', url, include_headers=True, ignored_params=ignored_params, **kwargs_1
+    ) == create_key('GET', url, include_headers=True, ignored_params=ignored_params, **kwargs_2)
+
+
+@pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
+@pytest.mark.parametrize('vary', ['auth', 'cookies'])
+async def test_auth_and_cookies_cache_separately(aiohttp_server, vary):
+    """A second request differing only in auth (or cookies) must not be
+    served from cache when include_headers=True.
+    """
+    upstream_requests = 0
+
+    async def echo(request):
+        nonlocal upstream_requests
+        upstream_requests += 1
+        return web.Response(
+            text=f'{request.headers.get("Authorization", "")} {request.headers.get("Cookie", "")}'
+        )
+
+    app = web.Application()
+    app.router.add_get('/', echo)
+    server = await aiohttp_server(app)
+    if vary == 'auth':
+        kwargs_1 = {'auth': BasicAuth('user', 'pass-1')}
+        kwargs_2 = {'auth': BasicAuth('user', 'pass-2')}
+    else:
+        kwargs_1 = {'cookies': {'session': '1'}}
+        kwargs_2 = {'cookies': {'session': '2'}}
+
+    async with CachedSession(cache=CacheBackend(include_headers=True)) as session:
+        response_1 = await session.get(server.make_url('/'), **kwargs_1)
+        response_2 = await session.get(server.make_url('/'), **kwargs_2)
+        assert not response_2.from_cache
+        assert await response_1.text() != await response_2.text()
+        assert upstream_requests == 2
+
+        # Repeating the second request should now hit its own cache entry
+        response_3 = await session.get(server.make_url('/'), **kwargs_2)
+        assert response_3.from_cache
+        assert upstream_requests == 2
