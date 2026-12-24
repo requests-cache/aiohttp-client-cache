@@ -165,6 +165,9 @@ def test_init_from_headers(headers, expected_expiration):
         ([('Expires', '')], datetime.min),
         ([('Expires', '0'), ('Cache-Control', 'max-age=60')], 60),
         ([('Expires', '0'), ('Cache-Control', 'no-store')], DO_NOT_CACHE),
+        ([('Cache-Control', 'expires=60')], 60),
+        ([('Cache-Control', 'expires, no-store')], DO_NOT_CACHE),
+        ([('Cache-Control', 'expires=invalid')], None),
     ],
 )
 def test_update_from_response(headers, expected_expiration):
