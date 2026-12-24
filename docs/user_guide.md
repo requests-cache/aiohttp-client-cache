@@ -147,8 +147,8 @@ By default, cached responses will be stored indefinitely. You can initialize the
 
 `expire_after` can be any of the following:
 
-- `-1`: Never expire
-- `0` Expire immediately, e.g. skip writing to the cache
+- `-1` (default) leaves the expiration unset. With `cache_control=True`, the response can still set it.
+- `0` skips reading from and writing to the cache.
 - A positive number (in seconds)
 - A {py:class}`~datetime.timedelta`
 - A {py:class}`~datetime.datetime`
@@ -163,8 +163,8 @@ Examples:
 >>> from datetime import timedelta
 >>> cache = SQLiteBackend(expire_after=timedelta(days=30))
 
->>> # Update an existing session to disable expiration (i.e., store indefinitely)
->>> session.expire_after = -1
+>>> # Remove the session's default expiration
+>>> session.cache.expire_after = -1
 ```
 
 ### URL Patterns
@@ -219,14 +219,15 @@ and other cache headers in both requests and responses. To enable this behavior,
 **Supported response headers:**
 
 - `Cache-Control: max-age`: Used as the expiration time in seconds
-- `Cache-Control: no-store` Skips writing response data to the cache
-- `Expires`: Used as an absolute expiration time. An invalid date, such as `0`, means already expired.
+- `Cache-Control: no-store` skips writing response data to the cache.
+- `Expires` supplies an absolute expiration time. An invalid date, such as `0`, means already expired
+  when the cache uses this header.
 
 **Notes:**
 
 - Unlike a browser or proxy cache, `max-age=0` does not currently clear previously cached responses.
-- If enabled, Cache-Control directives will take priority over any other `expire_after` value.
-  See {ref}`user_guide:expiration precedence` for the full order of precedence.
+- A `no-store` directive on either the request or the response prevents writes even when an
+  expiration time is set. See {ref}`user_guide:expiration precedence` for how the cache selects that time.
 
 ### Removing Expired Responses
 
@@ -235,27 +236,37 @@ For better performance, expired responses won't be removed immediately, but will
 {py:meth}`.CachedSession.delete_expired_responses`:
 
 ```python
->>> session.delete_expired_responses()
-```
-
-You can also apply a different `expire_after` to previously cached responses, which will
-revalidate the cache with the new expiration time:
-
-```python
->>> session.delete_expired_responses(expire_after=timedelta(days=30))
+>>> await session.delete_expired_responses()
 ```
 
 ### Expiration Precedence
 
-Expiration can be set on a per-session, per-URL, or per-request basis, in addition to cache
-headers. When there are multiple values provided for a given request, the following order of
-precedence is used:
+With `cache_control=True`, recognized request cache headers bypass all expiration settings.
+Request `max-age` sets the initial expiration. Without `max-age`, the expiration starts unset.
+For example, a request with `Cache-Control: no-cache` skips the cache read and lets the response
+set the expiration.
 
-1. Cache-Control request headers (if enabled)
-2. Cache-Control response headers (if enabled)
-3. Per-request expiration (`expire_after` argument for {py:meth}`.CachedSession.request`)
-4. Per-URL expiration (`urls_expire_after` argument for {py:class}`.CachedSession`)
-5. Per-session expiration (`expire_after` argument for {py:class}`.CacheBackend`)
+When header handling is disabled or the request has no recognized cache headers, the cache
+uses the first non-`None` setting in this order.
+
+1. Per-request `expire_after`, as in `await session.get(url, expire_after=30)`
+2. The first matching URL pattern in the backend's `urls_expire_after`
+3. The session's default `expire_after` on {py:class}`.CacheBackend`
+
+An explicit `-1` overrides lower-priority settings but produces no expiration datetime.
+With `cache_control=True`, the cache keeps any datetime selected so far. If none was selected,
+it uses the response's `max-age` or, if absent, `Expires`. Without a datetime, the entry has no
+expiration.
+
+For a response with `Cache-Control: max-age=60`, with header handling enabled and no per-request
+or per-URL settings, the effective lifetime depends on the request and session.
+
+| Request header              | Session `expire_after` | Lifetime   |
+| --------------------------- | ---------------------- | ---------- |
+| None                        | `30`                   | 30 seconds |
+| None                        | `None` or `-1`         | 60 seconds |
+| `Cache-Control: max-age=10` | `30`                   | 10 seconds |
+| `Cache-Control: no-cache`   | `30`                   | 60 seconds |
 
 ## Cache Inspection
 
@@ -273,8 +284,9 @@ The following attributes are available on both cached and new responses returned
 Examples:
 
 ```python
->>> from aiohttp_client_cache import CachedSession
->>> session = CachedSession(expire_after=timedelta(days=1))
+>>> from datetime import timedelta
+>>> from aiohttp_client_cache import CacheBackend, CachedSession
+>>> session = CachedSession(cache=CacheBackend(expire_after=timedelta(days=1)))
 
 >>> # Placeholders are added for non-cached responses
 >>> r = await session.get('http://httpbin.org/get')

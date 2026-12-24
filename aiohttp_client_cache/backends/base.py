@@ -103,7 +103,7 @@ class CacheBackend:
             include_headers: Cache requests with different headers separately
             ignored_params: Request parameters to be excluded from the cache key
             autoclose: Close any active backend connections when the session is closed
-            cache_control: Use Cache-Control response headers
+            cache_control: Use supported request and response cache headers
             filter_fn: function that takes a :py:class:`aiohttp.ClientResponse` object and
                 returns a boolean indicating whether or not that response should be cached. Will be
                 applied to both new and previously cached responses
@@ -176,8 +176,8 @@ class CacheBackend:
         Args:
             key: key from create_key function
             url: Request URL
-            expire_after: Expiration time to set only for this request; overrides
-                ``CachedSession.expire_after``, and accepts all the same values.
+            expire_after: Expiration for this request. Overrides URL and session settings
+                unless recognized request cache headers take precedence.
             refresh: Revalidate with the server before using a cached response, and refresh if needed
                 (e.g., a "soft refresh", like F5 in a browser)
             kwargs: All other request arguments
