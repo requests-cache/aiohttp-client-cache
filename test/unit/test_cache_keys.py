@@ -7,6 +7,7 @@ from __future__ import annotations
 import tracemalloc
 from copy import copy
 from decimal import Decimal
+from http.cookies import SimpleCookie
 from json import dumps
 
 import pytest
@@ -14,7 +15,7 @@ from aiohttp import BasicAuth, web
 from multidict import MultiDict
 
 from aiohttp_client_cache.backends import CacheBackend
-from aiohttp_client_cache.cache_keys import create_key
+from aiohttp_client_cache.cache_keys import create_key, encode_auth, encode_cookies
 from aiohttp_client_cache.session import CachedSession
 
 BODY_SIZE = 10 * 1024 * 1024
@@ -241,7 +242,6 @@ async def test_data_bodies_sent_differently_cache_separately(aiohttp_server, dat
 
 @pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
 def test_auth_in_cache_key_with_include_headers():
-    """Requests differing only in per-request auth should cache separately"""
     url = 'https://example.com'
     key_1 = create_key('GET', url, include_headers=True, auth=BasicAuth('user', 'pass-1'))
     key_2 = create_key('GET', url, include_headers=True, auth=BasicAuth('user', 'pass-2'))
@@ -251,9 +251,6 @@ def test_auth_in_cache_key_with_include_headers():
 
 
 def test_cookies_in_cache_key_with_include_headers():
-    """Requests differing only in per-request cookies should cache separately,
-    regardless of cookie order or mapping vs. pairs form.
-    """
     url = 'https://example.com'
     key_1 = create_key('GET', url, include_headers=True, cookies={'session': '1', 'theme': 'dark'})
     key_2 = create_key('GET', url, include_headers=True, cookies={'session': '2', 'theme': 'dark'})
@@ -268,34 +265,80 @@ def test_cookies_in_cache_key_with_include_headers():
 
 
 @pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
+@pytest.mark.parametrize(
+    'auth, expected',
+    [
+        (BasicAuth('user', 'pass'), b'Basic dXNlcjpwYXNz'),
+        (b'Basic dXNlcjpwYXNz', b'Basic dXNlcjpwYXNz'),
+        (bytearray(b'Basic dXNlcjpwYXNz'), b'Basic dXNlcjpwYXNz'),
+        ('Basic dXNlcjpwYXNz', b'Basic dXNlcjpwYXNz'),
+        (('user', 'pass'), b'user:pass'),
+        (['user', 'pass'], b'user:pass'),
+        (12345, b'12345'),
+    ],
+)
+def test_encode_auth(auth, expected):
+    assert encode_auth(auth) == expected
+
+
+def test_encode_cookies_forms_match_effective_values():
+    simple = SimpleCookie()
+    simple['session'] = '1'
+    simple['session']['expires'] = 'Wed, 01 Jan 2030 00:00:00 GMT'
+    simple['theme'] = 'dark'
+    expected = b'session=1&theme=dark'
+    assert encode_cookies({'session': '1', 'theme': 'dark'}) == expected
+    assert encode_cookies([('theme', 'dark'), ('session', '1')]) == expected
+    assert encode_cookies(simple) == expected
+    assert encode_cookies({'session': simple['session'], 'theme': 'dark'}) == expected
+    assert encode_cookies([('session', simple['session']), ('theme', 'dark')]) == expected
+
+
+@pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
 def test_auth_and_cookies_not_in_cache_key_without_include_headers():
-    """With include_headers=False, keys are unchanged by auth/cookies"""
     url = 'https://example.com'
     assert create_key('GET', url, auth=BasicAuth('user', 'pass')) == create_key('GET', url)
     assert create_key('GET', url, cookies={'session': '1'}) == create_key('GET', url)
 
 
 @pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
-@pytest.mark.parametrize('ignored_params', [['Authorization'], ['Cookie']])
-def test_auth_and_cookies_respect_ignored_params(ignored_params):
+@pytest.mark.parametrize(
+    'ignored_params, kwargs_1, kwargs_2',
+    [
+        (
+            ['Authorization'],
+            {'auth': BasicAuth('user', 'pass-1')},
+            {'auth': BasicAuth('user', 'pass-2')},
+        ),
+        (['auth'], {'auth': BasicAuth('user', 'pass-1')}, {'auth': BasicAuth('user', 'pass-2')}),
+        (['Cookie'], {'cookies': {'session': '1'}}, {'cookies': {'session': '2'}}),
+        (['cookies'], {'cookies': {'session': '1'}}, {'cookies': {'session': '2'}}),
+    ],
+)
+def test_auth_and_cookies_respect_ignored_params(ignored_params, kwargs_1, kwargs_2):
     url = 'https://example.com'
-    if ignored_params == ['Authorization']:
-        kwargs_1 = {'auth': BasicAuth('user', 'pass-1')}
-        kwargs_2 = {'auth': BasicAuth('user', 'pass-2')}
-    else:
-        kwargs_1 = {'cookies': {'session': '1'}}
-        kwargs_2 = {'cookies': {'session': '2'}}
     assert create_key(
         'GET', url, include_headers=True, ignored_params=ignored_params, **kwargs_1
     ) == create_key('GET', url, include_headers=True, ignored_params=ignored_params, **kwargs_2)
+    # Ignoring one component must not ignore the other.
+    other_1 = (
+        {'cookies': {'session': '1'}}
+        if 'auth' in kwargs_1
+        else {'auth': BasicAuth('user', 'pass-1')}
+    )
+    other_2 = (
+        {'cookies': {'session': '2'}}
+        if 'auth' in kwargs_1
+        else {'auth': BasicAuth('user', 'pass-2')}
+    )
+    assert create_key(
+        'GET', url, include_headers=True, ignored_params=ignored_params, **other_1
+    ) != create_key('GET', url, include_headers=True, ignored_params=ignored_params, **other_2)
 
 
 @pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
 @pytest.mark.parametrize('vary', ['auth', 'cookies'])
 async def test_auth_and_cookies_cache_separately(aiohttp_server, vary):
-    """A second request differing only in auth (or cookies) must not be
-    served from cache when include_headers=True.
-    """
     upstream_requests = 0
 
     async def echo(request):
@@ -322,7 +365,75 @@ async def test_auth_and_cookies_cache_separately(aiohttp_server, vary):
         assert await response_1.text() != await response_2.text()
         assert upstream_requests == 2
 
-        # Repeating the second request should now hit its own cache entry
         response_3 = await session.get(server.make_url('/'), **kwargs_2)
+        assert response_3.from_cache
+        assert upstream_requests == 2
+
+        response_4 = await session.get(server.make_url('/'), **kwargs_1)
+        assert response_4.from_cache
+        assert upstream_requests == 2
+
+
+@pytest.mark.filterwarnings('ignore:.*auth.*:DeprecationWarning')
+@pytest.mark.parametrize('vary', ['auth', 'cookies'])
+async def test_session_level_auth_and_cookies_cache_separately(aiohttp_server, vary):
+    upstream_requests = 0
+
+    async def echo(request):
+        nonlocal upstream_requests
+        upstream_requests += 1
+        return web.Response(
+            text=f'{request.headers.get("Authorization", "")} {request.headers.get("Cookie", "")}'
+        )
+
+    app = web.Application()
+    app.router.add_get('/', echo)
+    server = await aiohttp_server(app)
+    cache = CacheBackend(include_headers=True)
+    if vary == 'auth':
+        session_kwargs_1 = {'auth': BasicAuth('user', 'pass-1')}
+        session_kwargs_2 = {'auth': BasicAuth('user', 'pass-2')}
+    else:
+        session_kwargs_1 = {'cookies': {'session': '1'}}
+        session_kwargs_2 = {'cookies': {'session': '2'}}
+
+    async with CachedSession(cache=cache, **session_kwargs_1) as session:
+        response_1 = await session.get(server.make_url('/'))
+        assert not response_1.from_cache
+    async with CachedSession(cache=cache, **session_kwargs_2) as session:
+        response_2 = await session.get(server.make_url('/'))
+        assert not response_2.from_cache
+        assert await response_1.text() != await response_2.text()
+        assert upstream_requests == 2
+
+        response_3 = await session.get(server.make_url('/'))
+        assert response_3.from_cache
+        assert upstream_requests == 2
+
+
+async def test_per_request_cookies_override_session_cookies_in_cache_key(aiohttp_server):
+    upstream_requests = 0
+
+    async def echo(request):
+        nonlocal upstream_requests
+        upstream_requests += 1
+        return web.Response(text=request.headers.get('Cookie', ''))
+
+    app = web.Application()
+    app.router.add_get('/', echo)
+    server = await aiohttp_server(app)
+
+    async with CachedSession(
+        cache=CacheBackend(include_headers=True), cookies={'session': '1', 'theme': 'dark'}
+    ) as session:
+        response_1 = await session.get(server.make_url('/'))
+        assert await response_1.text() == 'session=1; theme=dark'
+
+        response_2 = await session.get(server.make_url('/'), cookies={'session': '2'})
+        assert not response_2.from_cache
+        assert await response_2.text() == 'session=2; theme=dark'
+        assert upstream_requests == 2
+
+        response_3 = await session.get(server.make_url('/'), cookies={'session': '2'})
         assert response_3.from_cache
         assert upstream_requests == 2

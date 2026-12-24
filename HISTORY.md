@@ -9,7 +9,8 @@ new commented-out `## Not released` heading above it.
 
 ## Not released
 
-- Fixed per-request `auth=` and `cookies=` not being part of the cache key with `include_headers=True`, so requests differing only in credentials or cookies no longer share a cache entry. `ignored_params` entries `Authorization`/`Cookie` exclude them again.
+- Fixed `auth=` and `cookies=` (per-request or session-level) not being part of the cache key with `include_headers=True`, so requests differing only in credentials or cookies no longer share a cache entry. `ignored_params` entries `Authorization`/`Cookie` exclude them again.
+- Fixed responses with an invalid `Expires` header, such as `Expires: 0`, being cached indefinitely with `cache_control=True`. They are now treated as already expired.
 
 ## 0.15.2 (2026-12-18)
 

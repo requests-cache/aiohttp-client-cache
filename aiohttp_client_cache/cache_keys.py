@@ -51,10 +51,9 @@ def create_key(
     ]
     if include_headers:
         components.append(encode_dict(headers))
-        # Per-request auth/cookies become Authorization/Cookie headers only
-        # further down in aiohttp, so they are not covered by `headers` above.
-        # Hash them as separate labelled components; only when present, so
-        # keys for requests without them are unchanged.
+        # auth/cookies become headers only further down in aiohttp, so
+        # `headers` above does not cover them. Only add them when present
+        # so keys for requests without them are unchanged.
         ignored = {str(param).lower() for param in ignored_params or []}
         if auth is not None and not {'auth', 'authorization'} & ignored:
             components.extend([b'auth', encode_auth(auth)])
@@ -128,15 +127,13 @@ def encode_dict(data: Any) -> bytes:
 
 
 def encode_auth(auth: Any) -> bytes:
-    """Encode per-request auth (e.g. aiohttp's ``BasicAuth``) for the cache key.
-
-    The result is only ever fed into the SHA-256 key hash, never stored.
-    """
-    if isinstance(auth, bytes):
-        return auth
+    # The result is only fed into the SHA-256 key hash, never stored.
+    if isinstance(auth, (bytes, bytearray)):
+        return bytes(auth)
+    if isinstance(auth, str):
+        return auth.encode()
     encode = getattr(auth, 'encode', None)
-    if callable(encode) and not isinstance(auth, str):
-        # BasicAuth.encode() returns the Authorization header value
+    if callable(encode):
         return str(encode()).encode()
     if isinstance(auth, (tuple, list)) and len(auth) == 2:
         return f'{auth[0]}:{auth[1]}'.encode()
@@ -144,14 +141,10 @@ def encode_auth(auth: Any) -> bytes:
 
 
 def encode_cookies(cookies: Any) -> bytes:
-    """Encode per-request cookies for the cache key, independent of order.
-
-    Accepts the forms aiohttp accepts: a mapping (including ``SimpleCookie``)
-    or an iterable of ``(name, value)`` pairs, with ``str`` or ``Morsel``
-    values.
-    """
     items = cookies.items() if isinstance(cookies, Mapping) else cookies
-    pairs = sorted((str(name), str(value)) for name, value in items)
+    # Morsel values carry attributes (expires, path, ...) that are not sent
+    # in the Cookie header; only the value is part of the effective request.
+    pairs = sorted((str(name), str(getattr(value, 'value', value))) for name, value in items)
     return urlencode(pairs).encode()
 
 
