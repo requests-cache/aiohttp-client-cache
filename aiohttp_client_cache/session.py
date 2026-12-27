@@ -234,6 +234,8 @@ class CacheMixin(MIXIN_BASE):
     async def disabled(self):
         """Temporarily disable the cache
 
+        The previous cache state is restored even if the block raises or is cancelled.
+
         Example:
 
             >>> async with CachedSession() as session:
@@ -243,8 +245,10 @@ class CacheMixin(MIXIN_BASE):
             >>>         await session.get('http://httpbin.org/ip')
         """
         token = self.cache._disabled.set(True)
-        yield
-        self.cache._disabled.reset(token)
+        try:
+            yield
+        finally:
+            self.cache._disabled.reset(token)
 
     async def delete_expired_responses(self):
         """Remove all expired responses from the cache"""

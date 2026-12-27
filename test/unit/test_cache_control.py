@@ -87,6 +87,81 @@ def test_init_from_request(
 
 
 @pytest.mark.parametrize(
+    'headers, request_setting, url_setting, session_setting, expected_seconds, skip_read',
+    [
+        (None, None, None, 30, 30, False),
+        (None, None, None, None, 60, False),
+        (None, None, None, -1, 60, False),
+        ({'Cache-Control': 'max-age=10'}, None, None, 30, 10, False),
+        ({'Cache-Control': 'no-cache'}, None, None, 30, 60, True),
+        ({'Cache-Control': 'no-cache'}, 10, 20, 30, 60, True),
+        (None, 10, 20, 30, 10, False),
+        (None, None, 20, 30, 20, False),
+        (None, -1, 20, 30, 60, False),
+        (None, None, -1, 30, 60, False),
+    ],
+    ids=[
+        'session',
+        'unset-session',
+        'unlimited-session',
+        'request-max-age',
+        'request-no-cache',
+        'no-cache-bypasses-all-settings',
+        'request-over-url',
+        'url-over-session',
+        'request-minus-one',
+        'url-minus-one',
+    ],
+)
+def test_expiration_precedence(
+    headers, request_setting, url_setting, session_setting, expected_seconds, skip_read
+):
+    actions = CacheActions.from_request(
+        key='key',
+        url=URL('https://example.org/'),
+        cache_control=True,
+        headers=headers,
+        request_expire_after=request_setting,
+        urls_expire_after={'example.org': url_setting} if url_setting is not None else None,
+        session_expire_after=session_setting,
+    )
+    with patch('aiohttp_client_cache.cache_control.utcnow', return_value=HTTPDATE_DATETIME):
+        actions.update_from_response(MagicMock(headers={'Cache-Control': 'max-age=60'}))
+        assert actions.expires == HTTPDATE_DATETIME + timedelta(seconds=expected_seconds)
+    assert actions.skip_read is skip_read
+    assert actions.skip_write is False
+
+
+def test_session_expiration_takes_precedence_over_expires():
+    actions = CacheActions.from_request(
+        key='key', url=URL('https://example.org/'), cache_control=True, session_expire_after=30
+    )
+    with patch('aiohttp_client_cache.cache_control.utcnow', return_value=HTTPDATE_DATETIME):
+        actions.update_from_response(MagicMock(headers={'Expires': HTTPDATE_STR}))
+        assert actions.expires == HTTPDATE_DATETIME + timedelta(seconds=30)
+
+
+@pytest.mark.parametrize(
+    'request_headers, response_directive, skip_read',
+    [({'Cache-Control': 'no-store'}, 'max-age=60', True), (None, 'no-store', False)],
+    ids=['request-no-store', 'response-no-store'],
+)
+def test_no_store_prevents_writes_with_expiration(request_headers, response_directive, skip_read):
+    actions = CacheActions.from_request(
+        key='key',
+        url=URL('https://example.org/'),
+        cache_control=True,
+        headers=request_headers,
+        session_expire_after=30,
+    )
+    actions.update_from_response(MagicMock(headers={'Cache-Control': response_directive}))
+
+    assert actions.expires is not None
+    assert actions.skip_read is skip_read
+    assert actions.skip_write is True
+
+
+@pytest.mark.parametrize(
     'url, request_expire_after, expected_expiration',
     [
         ('img.site_1.com', None, timedelta(hours=12)),

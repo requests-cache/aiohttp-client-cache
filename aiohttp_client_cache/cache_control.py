@@ -40,15 +40,15 @@ logger = getLogger(__name__)
 
 @define()
 class CacheActions:
-    """A dataclass that contains info on specific actions to take for a given cache item.
-    This is determined by a combination of CacheBackend settings and request + response headers.
-    If multiple sources are provided, they will be used in the following order of precedence:
+    """Cache actions for a single request and its response.
 
-    1. Cache-Control request headers (if enabled)
-    2. Cache-Control response headers (if enabled)
-    3. Per-request expiration
-    4. Per-URL expiration
-    5. Per-session expiration
+    With ``cache_control=True``, recognized request cache headers bypass expiration settings.
+    The request's ``max-age`` sets the initial expiration. Without it, the expiration is unset.
+    Otherwise, the first non-``None`` setting wins in request, URL, session order.
+
+    If the initial value yields no expiration datetime (including ``-1``), response headers
+    can supply one when cache control is enabled. Response ``max-age`` takes precedence over
+    ``Expires``. A ``no-store`` directive on either side independently prevents cache writes.
     """
 
     cache_control: bool = field(default=False)
@@ -130,7 +130,7 @@ class CacheActions:
         return get_expiration_datetime(self.expire_after)
 
     def update_from_response(self, response: ClientResponse):
-        """Update expiration + actions based on response headers, if not previously set by request"""
+        """Apply response directives and fill in any missing expiration datetime."""
         if not self.cache_control:
             return
 
