@@ -437,3 +437,27 @@ async def test_per_request_cookies_override_session_cookies_in_cache_key(aiohttp
         response_3 = await session.get(server.make_url('/'), cookies={'session': '2'})
         assert response_3.from_cache
         assert upstream_requests == 2
+
+
+def test_session_cookies_merged_in_cache_key():
+    """Session (jar) cookies key like per-request ones, and per-request
+    cookies override session cookies of the same name.
+    """
+    url = 'https://example.com'
+    key = create_key(
+        'GET', url, include_headers=True, session_cookies={'session': '1', 'theme': 'dark'}
+    )
+    assert key == create_key(
+        'GET', url, include_headers=True, cookies={'session': '1', 'theme': 'dark'}
+    )
+    assert key == create_key(
+        'GET',
+        url,
+        include_headers=True,
+        session_cookies={'session': 'old', 'theme': 'dark'},
+        cookies={'session': '1'},
+    )
+    assert key != create_key(
+        'GET', url, include_headers=True, session_cookies={'session': '2', 'theme': 'dark'}
+    )
+    assert create_key('GET', url, session_cookies={'session': '1'}) == create_key('GET', url)
