@@ -491,3 +491,16 @@ async def test_session__same_origin_redirect(aiohttp_server):
         response = await session.get(url)
         assert await response.text() == 'content'
         assert response.from_cache is True
+
+
+async def test_cache_key_kwargs__unsafe_cookie_jar_localhost():
+    """Cookies an unsafe jar sends to localhost must reach the cache key,
+    not be silently dropped by filter_cookies().
+    """
+    url = URL('http://localhost/')
+    async with CachedSession(
+        cache=CacheBackend(include_headers=True), cookie_jar=CookieJar(unsafe=True)
+    ) as session:
+        session.cookie_jar.update_cookies({'sid': '1'}, url)
+        key_kwargs = session._cache_key_kwargs(url)
+    assert key_kwargs['session_cookies'] == {'sid': '1'}
