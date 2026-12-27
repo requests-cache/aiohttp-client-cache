@@ -27,6 +27,7 @@ def create_key(
     headers: dict | None = None,
     auth: Any = None,
     cookies: Any = None,
+    session_cookies: Mapping[str, str] | None = None,
     include_headers: bool = False,
     ignored_params: Iterable[str] | None = None,
     json_serialize: Callable[[Any], str | bytes] = dumps,
@@ -57,8 +58,12 @@ def create_key(
         ignored = {str(param).lower() for param in ignored_params or []}
         if auth is not None and not {'auth', 'authorization'} & ignored:
             components.extend([b'auth', encode_auth(auth)])
-        if cookies and not {'cookies', 'cookie'} & ignored:
-            components.extend([b'cookies', encode_cookies(cookies)])
+        # Session (cookie jar) cookies are merged here, with per-request
+        # cookies taking precedence, so every create_key() caller keys
+        # them consistently instead of merging outside this function.
+        effective_cookies = {**(session_cookies or {}), **cookie_dict(cookies)}
+        if effective_cookies and not {'cookies', 'cookie'} & ignored:
+            components.extend([b'cookies', encode_cookies(effective_cookies)])
 
     return hash_parts(components).hex()
 
@@ -138,6 +143,14 @@ def encode_auth(auth: Any) -> bytes:
     if isinstance(auth, (tuple, list)) and len(auth) == 2:
         return f'{auth[0]}:{auth[1]}'.encode()
     return str(auth).encode()
+
+
+def cookie_dict(cookies: Any) -> dict[str, str]:
+    """Normalize any cookie form aiohttp accepts to a name -> value dict"""
+    if not cookies:
+        return {}
+    items = cookies.items() if isinstance(cookies, Mapping) else cookies
+    return {str(name): str(getattr(value, 'value', value)) for name, value in items}
 
 
 def encode_cookies(cookies: Any) -> bytes:
