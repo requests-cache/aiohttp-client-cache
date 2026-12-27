@@ -28,6 +28,10 @@ def create_key(
     include_headers: bool = False,
     ignored_params: Iterable[str] | None = None,
     json_serialize: Callable[[Any], str | bytes] = dumps,
+    *,
+    auth: Any = None,
+    cookies: Any = None,
+    session_cookies: Mapping[str, str] | None = None,
     **kwargs,
 ) -> str:
     """Create a unique cache key based on request details"""
@@ -49,6 +53,18 @@ def create_key(
     ]
     if include_headers:
         components.append(encode_dict(headers))
+        # auth/cookies become headers only further down in aiohttp, so
+        # `headers` above does not cover them. Only add them when present
+        # so keys for requests without them are unchanged.
+        ignored = {str(param).lower() for param in ignored_params or []}
+        if auth is not None and not {'auth', 'authorization'} & ignored:
+            components.extend([b'auth', encode_auth(auth)])
+        # Session (cookie jar) cookies are merged here, with per-request
+        # cookies taking precedence, so every create_key() caller keys
+        # them consistently instead of merging outside this function.
+        effective_cookies = {**(session_cookies or {}), **cookie_dict(cookies)}
+        if effective_cookies and not {'cookies', 'cookie'} & ignored:
+            components.extend([b'cookies', encode_cookies(effective_cookies)])
 
     return hash_parts(components).hex()
 
@@ -114,6 +130,36 @@ def encode_dict(data: Any) -> bytes:
     elif not isinstance(data, Mapping):
         return str(data).encode()
     return urlencode(sorted(data.items())).encode()
+
+
+def encode_auth(auth: Any) -> bytes:
+    # The result is only fed into the SHA-256 key hash, never stored.
+    if isinstance(auth, (bytes, bytearray)):
+        return bytes(auth)
+    if isinstance(auth, str):
+        return auth.encode()
+    encode = getattr(auth, 'encode', None)
+    if callable(encode):
+        return str(encode()).encode()
+    if isinstance(auth, (tuple, list)) and len(auth) == 2:
+        return f'{auth[0]}:{auth[1]}'.encode()
+    return str(auth).encode()
+
+
+def cookie_dict(cookies: Any) -> dict[str, str]:
+    """Normalize any cookie form aiohttp accepts to a name -> value dict"""
+    if not cookies:
+        return {}
+    items = cookies.items() if isinstance(cookies, Mapping) else cookies
+    return {str(name): str(getattr(value, 'value', value)) for name, value in items}
+
+
+def encode_cookies(cookies: Any) -> bytes:
+    items = cookies.items() if isinstance(cookies, Mapping) else cookies
+    # Morsel values carry attributes (expires, path, ...) that are not sent
+    # in the Cookie header; only the value is part of the effective request.
+    pairs = sorted((str(name), str(getattr(value, 'value', value))) for name, value in items)
+    return urlencode(pairs).encode()
 
 
 def encode_json(data: Any, serializer: Callable[[Any], str | bytes] = dumps) -> bytes:

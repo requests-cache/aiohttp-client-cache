@@ -10,7 +10,7 @@ from logging import getLogger
 from typing import TYPE_CHECKING, Any, Self, cast
 from weakref import WeakValueDictionary
 
-from aiohttp import ClientSession
+from aiohttp import ClientSession, CookieJar
 from aiohttp.typedefs import StrOrURL
 from yarl import URL
 
@@ -79,9 +79,7 @@ class CacheMixin(MIXIN_BASE):
         headers = self._prepare_headers(kwargs.get('headers', None))
         kwargs['headers'] = headers
         url = self._resolve_url(str_or_url)
-        key = self.cache.create_key(
-            method, url, json_serialize=self._cache_json_serialize, **kwargs
-        )
+        key = self.cache.create_key(method, url, **self._cache_key_kwargs(url, **kwargs))
         actions = self.cache.create_cache_actions(
             key, url, expire_after=expire_after, refresh=refresh, **kwargs
         )
@@ -173,14 +171,16 @@ class CacheMixin(MIXIN_BASE):
 
     async def delete_url(self, url: StrOrURL, method: str = 'GET', **kwargs: Any):
         """Like :py:meth:`.CacheBackend.delete_url`, with keys created like this session's requests"""
+        resolved_url = self._resolve_url(url)
         await self.cache.delete_url(
-            self._resolve_url(url), method, **self._cache_key_kwargs(**kwargs)
+            resolved_url, method, **self._cache_key_kwargs(resolved_url, **kwargs)
         )
 
     async def has_url(self, url: StrOrURL, method: str = 'GET', **kwargs: Any) -> bool:
         """Like :py:meth:`.CacheBackend.has_url`, with keys created like this session's requests"""
+        resolved_url = self._resolve_url(url)
         return await self.cache.has_url(
-            self._resolve_url(url), method, **self._cache_key_kwargs(**kwargs)
+            resolved_url, method, **self._cache_key_kwargs(resolved_url, **kwargs)
         )
 
     def _resolve_url(self, str_or_url: StrOrURL) -> URL:
@@ -189,12 +189,41 @@ class CacheMixin(MIXIN_BASE):
             return self._base_url.join(url)
         return url
 
-    def _cache_key_kwargs(self, **kwargs: Any) -> dict[str, Any]:
-        return {
+    def _cache_key_kwargs(self, url: URL, **kwargs: Any) -> dict[str, Any]:
+        key_kwargs = {
             **kwargs,
             'headers': self._prepare_headers(kwargs.get('headers')),
             'json_serialize': self._cache_json_serialize,
         }
+        if getattr(self.cache, 'include_headers', False):
+            # Mirror aiohttp: per-request auth/cookies override the
+            # session-level defaults and cookie jar for this URL.
+            if key_kwargs.get('auth') is None:
+                key_kwargs['auth'] = getattr(self, '_default_auth', None)
+            # An unsafe jar also sends cookies for IP/localhost hosts, so
+            # they must be keyed too; filter_cookies() drops them otherwise.
+            unsafe = getattr(self.cookie_jar, 'unsafe', False)
+            jar_cookies = self._filter_cookies(self.cookie_jar, url, unsafe)
+            if jar_cookies:
+                key_kwargs['session_cookies'] = {
+                    name: morsel.value for name, morsel in jar_cookies.items()
+                }
+            if kwargs.get('cookies'):
+                request_jar = CookieJar(unsafe=unsafe)
+                request_jar.update_cookies(kwargs['cookies'])
+                request_cookies = self._filter_cookies(request_jar, url, unsafe)
+                key_kwargs['cookies'] = {
+                    name: morsel.value for name, morsel in request_cookies.items()
+                }
+        return key_kwargs
+
+    @staticmethod
+    def _filter_cookies(cookie_jar: Any, url: URL, unsafe: bool):
+        # DummyCookieJar and aiohttp < 3.9 have no unsafe parameter
+        try:
+            return cookie_jar.filter_cookies(url, unsafe=unsafe)
+        except TypeError:
+            return cookie_jar.filter_cookies(url)
 
     async def close(self):
         """Close both aiohttp connector and any backend connection(s) on contextmanager exit"""
