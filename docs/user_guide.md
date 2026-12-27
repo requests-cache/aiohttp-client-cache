@@ -68,6 +68,9 @@ Caching can be temporarily disabled with {py:meth}`.CachedSession.disabled`:
 ...     await session.get('http://httpbin.org/get')
 ```
 
+The previous cache state is restored when the block exits, including after an exception or task
+cancellation. Nested blocks preserve the enclosing block's disabled state.
+
 The best way to clean up your cache is through {ref}`user_guide:cache expiration`, but you can also
 clear out everything at once with {py:meth}`.CacheBackend.clear`:
 

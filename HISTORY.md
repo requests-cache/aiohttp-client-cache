@@ -9,6 +9,7 @@ new commented-out `## Not released` heading above it.
 
 ## Not released
 
+- Fixed `CachedSession.disabled()` leaving caching disabled after an exception or cancellation in its block.
 - Fixed responses with an invalid `Expires` header, such as `Expires: 0`, being cached indefinitely with `cache_control=True`. They are now treated as already expired.
 
 ## 0.15.2 (2026-12-18)
