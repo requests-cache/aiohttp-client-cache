@@ -200,13 +200,21 @@ class CacheMixin(MIXIN_BASE):
             # session-level defaults and cookie jar for this URL.
             if key_kwargs.get('auth') is None:
                 key_kwargs['auth'] = getattr(self, '_default_auth', None)
-            cookies = self.cookie_jar.filter_cookies(url)
+            # An unsafe jar also sends cookies for IP/localhost hosts, so
+            # they must be keyed too; filter_cookies() drops them otherwise.
+            unsafe = getattr(self.cookie_jar, 'unsafe', False)
+            jar_cookies = self.cookie_jar.filter_cookies(url, unsafe=unsafe)
+            if jar_cookies:
+                key_kwargs['session_cookies'] = {
+                    name: morsel.value for name, morsel in jar_cookies.items()
+                }
             if kwargs.get('cookies'):
-                request_jar = CookieJar(unsafe=self.cookie_jar.unsafe)
+                request_jar = CookieJar(unsafe=unsafe)
                 request_jar.update_cookies(kwargs['cookies'])
-                cookies.load(request_jar.filter_cookies(url))
-            if cookies:
-                key_kwargs['cookies'] = {name: morsel.value for name, morsel in cookies.items()}
+                request_cookies = request_jar.filter_cookies(url, unsafe=unsafe)
+                key_kwargs['cookies'] = {
+                    name: morsel.value for name, morsel in request_cookies.items()
+                }
         return key_kwargs
 
     async def close(self):
