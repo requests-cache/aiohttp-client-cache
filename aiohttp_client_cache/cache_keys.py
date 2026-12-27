@@ -25,12 +25,13 @@ def create_key(
     data: dict | None = None,
     json: dict | None = None,
     headers: dict | None = None,
-    auth: Any = None,
-    cookies: Any = None,
-    session_cookies: Mapping[str, str] | None = None,
     include_headers: bool = False,
     ignored_params: Iterable[str] | None = None,
     json_serialize: Callable[[Any], str | bytes] = dumps,
+    *,
+    auth: Any = None,
+    cookies: Any = None,
+    session_cookies: Mapping[str, str] | None = None,
     **kwargs,
 ) -> str:
     """Create a unique cache key based on request details"""
