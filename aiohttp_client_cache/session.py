@@ -203,7 +203,7 @@ class CacheMixin(MIXIN_BASE):
             # An unsafe jar also sends cookies for IP/localhost hosts, so
             # they must be keyed too; filter_cookies() drops them otherwise.
             unsafe = getattr(self.cookie_jar, 'unsafe', False)
-            jar_cookies = self.cookie_jar.filter_cookies(url, unsafe=unsafe)
+            jar_cookies = self._filter_cookies(self.cookie_jar, url, unsafe)
             if jar_cookies:
                 key_kwargs['session_cookies'] = {
                     name: morsel.value for name, morsel in jar_cookies.items()
@@ -211,11 +211,19 @@ class CacheMixin(MIXIN_BASE):
             if kwargs.get('cookies'):
                 request_jar = CookieJar(unsafe=unsafe)
                 request_jar.update_cookies(kwargs['cookies'])
-                request_cookies = request_jar.filter_cookies(url, unsafe=unsafe)
+                request_cookies = self._filter_cookies(request_jar, url, unsafe)
                 key_kwargs['cookies'] = {
                     name: morsel.value for name, morsel in request_cookies.items()
                 }
         return key_kwargs
+
+    @staticmethod
+    def _filter_cookies(cookie_jar: Any, url: URL, unsafe: bool):
+        # DummyCookieJar and aiohttp < 3.9 have no unsafe parameter
+        try:
+            return cookie_jar.filter_cookies(url, unsafe=unsafe)
+        except TypeError:
+            return cookie_jar.filter_cookies(url)
 
     async def close(self):
         """Close both aiohttp connector and any backend connection(s) on contextmanager exit"""
