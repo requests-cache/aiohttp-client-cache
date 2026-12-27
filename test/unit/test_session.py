@@ -504,3 +504,12 @@ async def test_cache_key_kwargs__unsafe_cookie_jar_localhost():
         session.cookie_jar.update_cookies({'sid': '1'}, url)
         key_kwargs = session._cache_key_kwargs(url)
     assert key_kwargs['session_cookies'] == {'sid': '1'}
+
+
+async def test_cache_key_kwargs__dummy_cookie_jar():
+    """Sessions with a DummyCookieJar (no unsafe attr) must not fail"""
+    async with CachedSession(
+        cache=CacheBackend(include_headers=True), cookie_jar=aiohttp.DummyCookieJar()
+    ) as session:
+        key_kwargs = session._cache_key_kwargs(URL('http://localhost/'))
+    assert 'session_cookies' not in key_kwargs
