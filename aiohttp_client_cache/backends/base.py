@@ -6,11 +6,11 @@ import pickle
 from abc import ABCMeta, abstractmethod
 from collections import UserDict
 from collections.abc import AsyncIterable, Awaitable, Callable, Iterable
+from copy import copy
 from datetime import datetime
 from logging import getLogger
 from typing import Any
 
-from aiohttp import ClientResponse
 from aiohttp.typedefs import StrOrURL
 from yarl import URL
 
@@ -239,7 +239,7 @@ class CacheBackend:
 
     async def save_response(
         self,
-        response: ClientResponse,
+        response: AnyResponse,
         cache_key: str | None = None,
         expires: datetime | None = None,
     ):
@@ -255,7 +255,12 @@ class CacheBackend:
             expires: Expiration time to set for the response
         """
         cache_key = cache_key or self.create_key(response.method, response.url)
-        cached_response = await CachedResponse.from_client_response(response, expires)
+        cached_response = (
+            copy(response)
+            if isinstance(response, CachedResponse)
+            else await CachedResponse.from_client_response(response, expires)
+        )
+        cached_response.expires = expires
         if not response.history:
             await self.responses.write(cache_key, cached_response)
             return
