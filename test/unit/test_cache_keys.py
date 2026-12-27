@@ -461,3 +461,12 @@ def test_session_cookies_merged_in_cache_key():
         'GET', url, include_headers=True, session_cookies={'session': '2', 'theme': 'dark'}
     )
     assert create_key('GET', url, session_cookies={'session': '1'}) == create_key('GET', url)
+
+
+def test_create_key_positional_include_headers_unchanged():
+    """Existing positional calls keep include_headers in its old position"""
+    url = 'https://example.com'
+    headers = {'Accept': 'application/json'}
+    positional = create_key('GET', url, None, None, None, headers, True)
+    assert positional == create_key('GET', url, headers=headers, include_headers=True)
+    assert positional != create_key('GET', url, headers=headers)
