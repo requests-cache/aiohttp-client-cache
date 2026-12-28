@@ -366,6 +366,20 @@ async with CachedSession(cache=cache) as session:
     ...
 ```
 
+### Refreshing a Cached Response
+
+Use `refresh=True` to revalidate a cached response with its `ETag` or `Last-Modified` validator.
+A compatible `304 Not Modified` preserves the cached body and status, while updating stored
+headers, cookies and expiration. Response expiration headers apply only with `cache_control=True`;
+an explicit positive `expire_after` still takes precedence, while `expire_after=-1` allows the
+headers to supply expiration. A response that becomes uncacheable is removed from storage.
+Hop-by-hop headers and fields describing the already processed body are not replaced.
+
+If a 304 identifies a different representation, GET and HEAD requests are retried once without
+cache-generated conditional headers; caller-supplied preconditions are preserved. A second 304
+is returned without caching it, and the old entry is deleted. Other methods are not retried and
+leave the stored entry unchanged. A 304 without validators returns the cached response unchanged.
+
 ### Library Compatibility
 
 This library works by extending `aiohttp.ClientSession`, and there are other libraries out there
