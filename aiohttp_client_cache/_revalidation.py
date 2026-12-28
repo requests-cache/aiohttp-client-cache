@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from copy import copy
-from http.cookies import CookieError, SimpleCookie
+from http.cookies import SimpleCookie
 from typing import Literal
 from urllib.request import parse_http_list
 
@@ -67,12 +67,12 @@ def update_cached_response(stored: CachedResponse, refreshed: ClientResponse) ->
         for name, value in headers.items()
     )
     updated._content = None
-    updated.cookies = SimpleCookie()
-    for value in headers.getall('Set-Cookie', []):
-        try:
-            updated.cookies.load(value)
-        except CookieError:
-            continue
+    if 'set-cookie' in excluded:
+        updated.cookies = SimpleCookie()
+    elif 'Set-Cookie' in new_headers:
+        updated.cookies = copy(refreshed.cookies)
+    else:
+        updated.cookies = copy(stored.cookies)
     if 'link' in excluded:
         updated.links = {}
     elif 'Link' in new_headers:

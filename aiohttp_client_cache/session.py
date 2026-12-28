@@ -153,10 +153,12 @@ class CacheMixin(MIXIN_BASE):
         kwargs['headers'] = refresh_headers
         refreshed_response = await super()._request(method, str_or_url, **kwargs)
         if refreshed_response.status == 304:
-            # Validators are scoped to a representation's URL, including after redirects.
+            # Use the backend's normalized identity, including its ignored query parameters.
+            cached_key = self.cache.create_key(cached_response.method, cached_response.url)
+            refreshed_key = self.cache.create_key(refreshed_response.method, refreshed_response.url)
             match = (
                 classify_validators(cached_response.headers, refreshed_response.headers)
-                if cached_response.url == refreshed_response.url
+                if cached_key == refreshed_key
                 else 'incompatible'
             )
             if match == 'absent':

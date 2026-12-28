@@ -80,3 +80,43 @@ async def test_changed_redirect_target_does_not_validate_old_body(aiohttp_server
         assert saved.from_cache
         assert await saved.text() == '/changed'
         assert len(requests) == 3
+
+
+@pytest.mark.parametrize('change', ['query-order', 'ignored-query'])
+async def test_equivalent_redirect_cache_keys_preserve_validated_body(
+    aiohttp_server, cache, change
+):
+    requests = []
+    destination = '/target?a=1&b=2'
+    if change == 'ignored-query':
+        destination += '&tracking=old'
+        cache.ignored_params = {'tracking'}
+    cache.include_headers = True
+
+    async def redirect(request):
+        return web.Response(status=302, headers={'Location': destination})
+
+    async def target(request):
+        requests.append(request.query_string)
+        if request.headers.get('If-None-Match'):
+            return web.Response(status=304, headers={'ETag': '"v1"', 'X-Metadata': 'new'})
+        return web.Response(text='body', headers={'ETag': '"v1"', 'X-Metadata': 'old'})
+
+    app = web.Application()
+    app.router.add_get('/', redirect)
+    app.router.add_get('/target', target)
+    url = (await aiohttp_server(app)).make_url('/')
+    async with CachedSession(cache=cache, headers={'X-Client': 'one'}) as session:
+        await session.get(url)
+        destination = '/target?b=2&a=1'
+        if change == 'ignored-query':
+            destination += '&tracking=new'
+        response = await session.get(url, refresh=True)
+        assert response.from_cache
+        assert await response.text() == 'body'
+        assert response.headers['X-Metadata'] == 'new'
+        assert len(requests) == 2
+        response = await session.get(url)
+        assert response.from_cache
+        assert response.headers['X-Metadata'] == 'new'
+        assert len(requests) == 2
