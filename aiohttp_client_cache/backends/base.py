@@ -8,7 +8,7 @@ from collections import UserDict
 from collections.abc import AsyncIterable, Awaitable, Callable, Iterable
 from datetime import datetime
 from logging import getLogger
-from typing import Any
+from typing import Any, cast
 
 from aiohttp import ClientResponse
 from aiohttp.typedefs import StrOrURL
@@ -152,16 +152,17 @@ class CacheBackend:
             'disabled cache': self.disabled,
             'disabled method': not self.is_method_allowed(str(response.method)),
             'disabled status': response.status not in self.allowed_codes,
-            'disabled by filter': not (
-                await self.filter_fn(response)
-                if inspect.iscoroutinefunction(self.filter_fn)
-                else self.filter_fn(response)
-            ),
+            'disabled by filter': not await self._passes_filter(response),
             'disabled by headers or expiration params': actions and actions.skip_write,
             'expired': getattr(response, 'is_expired', False),
         }
         logger.debug(f'Pre-cache checks for response from {response.url}: {cache_criteria}')
         return not any(cache_criteria.values())
+
+    async def _passes_filter(self, response: AnyResponse) -> bool:
+        """Evaluate synchronous or awaitable filter results once."""
+        result = self.filter_fn(response)
+        return await result if inspect.isawaitable(result) else result
 
     def create_cache_actions(
         self,
@@ -312,9 +313,12 @@ class CacheBackend:
         logger.info('Deleting all expired responses')
         keys_to_delete = set()
 
-        async for key in self.responses.keys():
-            response = await self.responses.read(key)
-            if response and response.is_expired or not self.filter_fn(response):  # type: ignore[union-attr,arg-type]
+        keys = [key async for key in self.responses.keys()]
+        for key in keys:
+            response = cast(CachedResponse | None, await self.responses.read(key))
+            if response is None:
+                continue
+            if response.is_expired or not await self._passes_filter(response):
                 keys_to_delete.add(key)
 
         logger.debug(f'Deleting {len(keys_to_delete)} expired cache entries')

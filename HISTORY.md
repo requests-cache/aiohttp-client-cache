@@ -9,6 +9,8 @@ new commented-out `## Not released` heading above it.
 
 ## Not released
 
+- Fixed async response filters being ignored during cache cleanup, and awaitable callable filters being ignored on requests.
+
 - Fixed `CachedSession.disabled()` leaving caching disabled after an exception or cancellation in its block.
 - Fixed responses with an invalid `Expires` header, such as `Expires: 0`, being cached indefinitely with `cache_control=True`. They are now treated as already expired.
 
