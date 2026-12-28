@@ -336,7 +336,9 @@ If you need more advanced behavior for determining what to cache, you can provid
 function via the `filter_fn` param. This can by any function or coroutine that takes a
 {py:class}`aiohttp.ClientResponse` object and returns a boolean indicating whether or not that
 response should be cached. It will be applied to both new responses (on write) and previously cached
-responses (on read). Example:
+responses (on read). `delete_expired_responses()` also applies the filter when removing stored
+responses. Filter results are awaited when awaitable, including results from callable objects or
+synchronous functions that return a coroutine. Filter errors propagate to the caller. Example:
 
 ```python
 >>> from sys import getsizeof
