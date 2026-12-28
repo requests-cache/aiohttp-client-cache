@@ -313,7 +313,8 @@ class CacheBackend:
         logger.info('Deleting all expired responses')
         keys_to_delete = set()
 
-        async for key in self.responses.keys():
+        keys = [key async for key in self.responses.keys()]
+        for key in keys:
             response = cast(CachedResponse | None, await self.responses.read(key))
             if response is None:
                 continue

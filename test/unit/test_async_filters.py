@@ -1,5 +1,6 @@
 """Filter results must be evaluated consistently on HTTP requests and cache maintenance."""
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -156,3 +157,54 @@ async def test_expired_entry_is_deleted_without_running_filter(aiohttp_server, c
         assert await cache.responses.read(key) is None
         assert not state.calls
         assert requests == ['/keep']
+
+
+@pytest.mark.parametrize('mutation', ['add', 'delete'])
+async def test_cleanup_snapshots_keys_and_skips_disappearing_entries(
+    aiohttp_server, cache, mutation
+):
+    server, requests = await start_server(aiohttp_server)
+    urls = [server.make_url('/keep'), server.make_url('/drop')]
+    new_url = server.make_url('/new')
+    entered, changed = asyncio.Event(), asyncio.Event()
+    seen = []
+
+    async def predicate(response):
+        seen.append(response.url.path)
+        if response.url.path == '/new':
+            return True
+        if not entered.is_set():
+            entered.set()
+            await changed.wait()
+        return False
+
+    async with CachedSession(cache=cache) as session:
+        for url in urls:
+            await (await session.get(url)).read()
+        cache.filter_fn = predicate
+
+        async def mutate_cache():
+            await entered.wait()
+            if mutation == 'add':
+                await (await session.get(new_url)).read()
+            else:
+                # One response is already being filtered; the other disappears before its read.
+                for url in urls:
+                    await cache.responses.delete(cache.create_key('GET', url))
+            changed.set()
+
+        await asyncio.wait_for(
+            asyncio.gather(session.delete_expired_responses(), mutate_cache()), timeout=5
+        )
+        for url in urls:
+            assert await cache.responses.read(cache.create_key('GET', url)) is None
+        if mutation == 'add':
+            assert await cache.responses.read(cache.create_key('GET', new_url)) is not None
+            assert sorted(seen) == ['/drop', '/keep', '/new']
+            assert requests == ['/keep', '/drop', '/new']
+        else:
+            assert (
+                # The vanished snapshot entry is skipped, without calling the filter.
+                len(seen) == 1
+            )
+            assert requests == ['/keep', '/drop']
